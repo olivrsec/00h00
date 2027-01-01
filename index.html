@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="00:00">
+<meta property="og:description" content="isso é pra você">
+<title>00:00</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  html, body { height: 100%; background: #000; color: #f3e9e4; overflow: hidden; -webkit-tap-highlight-color: transparent }
+  canvas { position: fixed; left: 0; top: 0; display: block; pointer-events: none }
+  #c { image-rendering: pixelated }
+  #glow { opacity: .2; mix-blend-mode: screen; filter: blur(6px) }
+  #start { position: fixed; inset: 0; background: #000; text-align: center; padding-top: 20vh; font: 300 44px ui-monospace, monospace; letter-spacing: .08em; transition: opacity 1s, visibility 1s }
+  #start small { display: block; margin-top: 26px; font-size: 14px; line-height: 1.5; letter-spacing: .04em; color: #b9a5a8 }
+  #start input { display: block; width: 190px; margin: 22px auto 0; padding: 10px 0 10px .3em; border: 0; border-bottom: 1px solid #6d5a60; border-radius: 0; background: none; color: #ffb3c4; font: inherit; font-size: 34px; letter-spacing: .3em; text-align: center; outline: none }
+  #start input::placeholder { color: #3d3236 }
+  #start input:focus { border-color: #ffb3c4 }
+  #start.no input { animation: no .4s }
+  #start.gone { opacity: 0; visibility: hidden; pointer-events: none }
+  @keyframes no { 25% { transform: translateX(-9px) } 75% { transform: translateX(9px) } }
+  #letter { position: fixed; left: 0; right: 0; bottom: 0; top: 43%; overflow-y: auto; visibility: hidden; padding: 22px 28px calc(36px + env(safe-area-inset-bottom));
+    -webkit-mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(transparent, #000 22px, #000 calc(100% - 28px), transparent) }
+  #letter.on { visibility: visible }
+  #letter > * { max-width: 460px; margin: 0 auto 14px; font: 17px/1.5 Georgia, "Noto Serif", serif; opacity: 0; transform: translateY(8px); transition: opacity 1.6s, transform 1.6s }
+  #letter > .in { opacity: 1; transform: none }
+  #letter .big { font-size: 23px; color: #ffb3c4 }
+  #letter button { display: block; background: none; border: 0; color: #a8949a; font: 14px ui-monospace, monospace; padding: 14px; cursor: pointer }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas><canvas id="mask"></canvas><canvas id="glow"></canvas>
+
+<div id="letter">
+  <button id="again">ver de novo</button>
+</div>
+
+<label id="start">
+  <span>00:00</span>
+  <small id="hint">que dia a gente se conheceu?</small>
+  <input id="code" type="text" inputmode="numeric" autocomplete="off" placeholder="0000" aria-describedby="hint">
+  <small>dia e mês, só números</small>
+</label>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const canvas = $('c'), start = $('start'), letter = $('letter');
+const TAU = Math.PI * 2;
+const clamp = x => x < 0 ? 0 : x > 1 ? 1 : x;
+const ease = x => { x = clamp(x); return x * x * (3 - 2 * x) };
+const mix = (a, b, k) => a + (b - a) * k;
+let seed = 27;
+const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 };
+const LETTER_AT = 13.5;
+
+/* ---------- screen: one pixel per letter, stretched, under a still mask of letters ---------- */
+const ctx = canvas.getContext('2d'), glow = $('glow'), gtx = glow.getContext('2d');
+let cols = 0, rows = 0, cw = 1, ch = 1, W = 1, H = 1, zbuf, rgb, frame;
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 3);
+  W = innerWidth; H = innerHeight;
+  const px = Math.max(3, Math.round(Math.min(W, H * .62) / 150 * dpr)), py = Math.round(px * 1.5);
+  cw = px / dpr; ch = py / dpr;
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
+  zbuf = new Float32Array(cols * rows); rgb = new Float32Array(cols * rows * 3);
+  canvas.width = cols; canvas.height = rows;
+  glow.width = Math.ceil(cols / 5); glow.height = Math.ceil(rows / 5);
+  frame = ctx.createImageData(cols, rows);
+  for (let i = 3; i < frame.data.length; i += 4) frame.data[i] = 255;
+  // the mask darkens everything except the letters T E A M O
+  const mask = $('mask'), m = mask.getContext('2d'), tile = document.createElement('canvas');
+  mask.width = cols * px; mask.height = rows * py;
+  tile.width = px * 5; tile.height = py * 5;
+  const x = tile.getContext('2d');
+  x.fillStyle = 'rgba(0,0,0,.42)'; x.fillRect(0, 0, tile.width, tile.height);
+  x.globalCompositeOperation = 'destination-out';
+  x.font = `bold ${py * .92}px monospace`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (let q = 0; q < 5; q++) for (let c = 0; c < 5; c++) x.fillText('TEAMO'[(c + q * 2) % 5], px * (c + .5), py * (q + .55));
+  m.fillStyle = m.createPattern(tile, 'repeat'); m.fillRect(0, 0, mask.width, mask.height);
+  for (const e of [canvas, glow, mask]) { e.style.width = cols * cw + 'px'; e.style.height = rows * ch + 'px' }
+}
+
+/* ---------- camera and light ---------- */
+let S = 100, ox = 0, oy = 0, cy = 1, sy = 0, cl = 1, sl = 0, sun = 0;
+function put(x, y, z, nx, ny, nz, r, g, b, gloss) {
+  const x1 = x * cy + z * sy, z1 = z * cy - x * sy;
+  const x2 = x1 * cl - y * sl, y2 = x1 * sl + y * cl;
+  const c = Math.floor((ox + x2 * S) / cw), q = Math.floor((oy - y2 * S) / ch);
+  if (c < 0 || q < 0 || c >= cols || q >= rows) return;
+  const i = q * cols + c;
+  if (z1 <= zbuf[i]) return;
+  zbuf[i] = z1;
+  let d = -.42 * nx + .62 * ny + .66 * nz;
+  d = d < 0 ? -d * .55 : d;                         // thin petals let some light through
+  const l = .3 + .78 * d + gloss * d * d * d * d - sun * .03;
+  rgb[i * 3] = r * l * (1 + sun * .12); rgb[i * 3 + 1] = g * l * (1 + sun * .03); rgb[i * 3 + 2] = b * l * (1 - sun * .12);
+}
+// flat cell behind or over everything, in screen cells
+function dot(c, q, z, r, g, b) {
+  c = Math.floor(c); q = Math.floor(q);
+  if (c < 0 || q < 0 || c >= cols || q >= rows) return;
+  const i = q * cols + c;
+  if (z <= zbuf[i]) return;
+  rgb[i * 3] += r; rgb[i * 3 + 1] += g; rgb[i * 3 + 2] += b;
+}
+
+/* ---------- the bouquet ---------- */
+const N = 15;
+// [edge colour, centre colour, freckle colour]
+const KINDS = [
+  [[1, .68, .78], [.88, .14, .38], [.50, .04, .18]],   // pink
+  [[1, .97, .92], [.93, .90, .70], [.72, .50, .38]],   // white
+  [[1, .60, .24], [.95, .33, .08], [.42, .10, .03]],   // orange
+  [[1, .87, .42], [.94, .66, .12], [.56, .28, .05]],   // yellow
+];
+const flowers = [];
+for (let i = 0; i < N; i++) {
+  const r = .84 * Math.sqrt((i + .45) / N), a = i * 2.39996 + .9;
+  const x = r * Math.cos(a), dy = r * Math.sin(a) * .92;
+  const f = [x * .95, dy * .85 + .1, .85];
+  const n = Math.hypot(...f);
+  flowers.push({ x, y: .52 + dy, z: .62 * Math.sqrt(1 - r * r * .95) + rnd() * .05, f: f.map(v => v / n),
+    roll: rnd() * TAU, size: .88 + rnd() * .12, delay: rnd() * .9, top: rnd() * .3 });
+}
+// spread the colours: each flower takes the kind whose nearest twin is farthest away
+const left = [5, 4, 3, 3];
+flowers.forEach((f, i) => {
+  let best = -1, pick = 0;
+  left.forEach((n, k) => {
+    if (!n) return;
+    const d = Math.min(1.2, ...flowers.slice(0, i).filter(o => o.kind === KINDS[k]).map(o => Math.hypot(o.x - f.x, o.y - f.y))) + n * .03;
+    if (d > best) { best = d; pick = k }
+  });
+  left[pick]--; f.kind = KINDS[pick];
+});
+[...flowers].sort((a, b) => a.x - b.x).forEach((f, i) => f.row = (i - 7) * .125);
+
+const NU = 36, NV = 17;
+function lily(px, py, pz, fx, fy, fz, scale, open, f, green) {
+  // two directions across the flower face
+  let rx = fz, ry = 0, rz = -fx, n = Math.hypot(rx, rz) || 1; rx /= n; rz /= n;
+  const ux = fy * rz - fz * ry, uy = fz * rx - fx * rz, uz = fx * ry - fy * rx;
+  const [edge, core, spot] = f.kind, L = .47 * scale;
+  for (let p = 0; p < 6; p++) {
+    const inner = p & 1, a = f.roll + p * TAU / 6, ca = Math.cos(a), sa = Math.sin(a);
+    const ax = rx * ca + ux * sa, ay = ry * ca + uy * sa, az = rz * ca + uz * sa;      // outward
+    const tx = ux * ca - rx * sa, ty = uy * ca - ry * sa, tz = uz * ca - rz * sa;      // sideways
+    const half = (inner ? .125 : .092) * scale * mix(.55, 1, open);
+    let R = .012 * scale, Z = inner ? .006 * scale : 0;
+    for (let i = 0; i < NU; i++) {
+      const u = (i + .5) / NU;
+      const th = mix(.42 - .86 * u, .30 + 1.75 * Math.pow(u, 1.25) + (inner ? 0 : .1), open);
+      const st = Math.sin(th), ct = Math.cos(th);
+      R += st * L / NU; Z += ct * L / NU;
+      const w = half * (Math.pow(Math.sin(Math.PI * Math.pow(u, .8)), .85) + .22 * (1 - u));
+      for (let j = 0; j < NV; j++) {
+        const v = (j + .5) / NV * 2 - 1, av = Math.abs(v);
+        const wave = open * .012 * scale * Math.sin(u * 17 + p * 2 + (v > 0 ? 1 : 0)) * av * av;
+        const lift = w * .38 * v * v + wave, side = w * v;
+        const rr = R - ct * lift, zz = Z + st * lift;
+        let nr = -ct, nz = st; const nt = -v * .75, m = 1 / Math.hypot(1, nt);
+        // colour: deep in the middle of the petal, pale at the edge, freckles near the throat
+        let k = clamp(1.05 - av * 1.15) * clamp(1.25 - u * 1.05);
+        if (av < .1) k = Math.min(1, k + .25);
+        let r = mix(edge[0], core[0], k), g = mix(edge[1], core[1], k), b = mix(edge[2], core[2], k);
+        if (u > .16 && u < .6 && av > .12 && av < .72 && (i * 7 + j * 5 + p * 3) % 13 === 0) { r = spot[0]; g = spot[1]; b = spot[2] }
+        const throat = clamp(1 - u * 4.5) * .75, gr = Math.max(throat, green);
+        r = mix(r, .42, gr); g = mix(g, .62, gr); b = mix(b, .22, gr);
+        const shade = mix(.62, 1, clamp(u * 2.6)); r *= shade; g *= shade; b *= shade;
+        put(px + ax * rr + tx * side + fx * zz, py + ay * rr + ty * side + fy * zz, pz + az * rr + tz * side + fz * zz,
+          (ax * nr + fx * nz + tx * nt) * m, (ay * nr + fy * nz + ty * nt) * m, (az * nr + fz * nz + tz * nt) * m, r, g, b, .22);
+      }
+    }
+  }
+  if (open < .3) return;
+  const o = clamp((open - .3) / .5);
+  for (let s = 0; s < 7; s++) {                         // six stamens and the pistil
+    const pistil = s === 6, a = f.roll + .5 + s * TAU / 6, spread = pistil ? .02 : .13;
+    const ca = Math.cos(a), sa = Math.sin(a), len = (pistil ? .37 : .31) * scale * o;
+    for (let i = 0; i <= 16; i++) {
+      const u = i / 16, R = spread * scale * u * u * o, Z = len * u;
+      const x = px + (rx * ca + ux * sa) * R + fx * Z, y = py + (ry * ca + uy * sa) * R + fy * Z, z = pz + (rz * ca + uz * sa) * R + fz * Z + .03;
+      if (i < 15) put(x, y, z, 0, .5, .8, .74, .84, .48, 0);
+      else for (let e = -2; e <= 2; e++)
+        put(x + e * .009 * (pistil ? .7 : 1), y + (i - 15) * .012, z + .02, 0, .5, .8, pistil ? .62 : .62, pistil ? .72 : .24, pistil ? .4 : .06, 0);
+    }
+  }
+}
+
+function leaf(x, y, z, dx, dy, dz, len, wide, bend) {
+  const n = Math.hypot(dx, dy) || 1, qx = -dy / n, qy = dx / n;
+  for (let i = 0; i < 40; i++) {
+    const u = i / 39, w = wide * Math.sin(Math.PI * Math.pow(u, .7));
+    for (let j = -5; j <= 5; j++) {
+      const v = j / 5, k = Math.abs(v) < .1 ? 1.35 : 1;
+      put(x + dx * len * u + qx * w * v, y + dy * len * u - bend * u * u + qy * w * v, z + dz * u + Math.abs(v) * .02,
+        -v * .6, .4, .8, .2 * k, .44 * k, .19 * k, .1);
+    }
+  }
+}
+
+const SPRIGS = [[-.86, .1], [-.98, .52], [-.62, -.18], [.88, .08], [.66, -.2], [1, .5], [-.22, -.3], [.3, -.32], [-.62, 1.28], [.6, 1.3], [.02, 1.42]];
+const LEAVES = [[-.35, -.35, -.75, .55], [.35, -.35, .8, .5], [-.1, -.4, -.45, .3], [.2, -.42, .5, .22], [-.5, .6, -.75, .7], [.5, .6, .8, .65], [0, .9, -.25, 1], [.2, .9, .35, 1]];
+const BIND = -.98;
+
+function bouquet(t) {
+  const grow = ease((t - .7) / 2.1), g = ease((t - 2.8) / 1.5), wrap = ease((t - 3.3) / 1.5);
+  const beat = Math.sin(t * 1.3) * .012;
+  flowers.forEach((f, i) => {
+    const bx = f.x * .07, bz = .02 + f.z * .06, top = mix(-1.35, .18 + f.top, grow);
+    const sway = Math.sin(t * 1.1 + i) * .012 * (1 + grow - g);
+    let x = 0, y = 0, z = 0;
+    for (let k = 0; k <= 110 && grow > 0; k++) {
+      const s = k / 110;
+      let X, Y, Z;
+      if (s < .2) { const q = s / .2; X = mix(-f.x * .2, bx, q); Y = mix(BIND - .42 + f.top * .15, BIND, q); Z = bz }
+      else {
+        const q = (s - .2) / .8, m = 2 * q * (1 - q), e = q * q;
+        X = (1 - q) * (1 - q) * bx + m * f.x * .4 + e * f.x;
+        Y = (1 - q) * (1 - q) * BIND + m * (BIND + (f.y - BIND) * .6) + e * f.y; Z = mix(bz, f.z, e);
+      }
+      x = mix(f.row + sway * s * 2, X + sway * s, g); y = mix(mix(-1.38, top, s), Y + beat * s, g); z = mix(0, Z, g);
+      for (let j = -3; j <= 3; j++) { const v = j / 3; put(x + v * .023, y, z - Math.abs(v) * .01 - .03, v * .8, .25, .6, .27, .52, .2, .1) }
+    }
+    if (grow < .05) return;
+    const size = mix(.34, 1, ease((t - 2.9) / 1.7)) * f.size;
+    const open = ease((t - 4.5 - f.delay) / 2) * .74 + sun * .15 * ease((t - 8.4 - f.delay * .6) / 1.2);
+    const F = [mix(0, f.f[0], g), mix(1, f.f[1], g), mix(.25, f.f[2], g)], n = Math.hypot(...F);
+    // start a little behind the head position so petals spread around it
+    lily(x - F[0] / n * .1, y - F[1] / n * .1, z - F[2] / n * .1, F[0] / n, F[1] / n, F[2] / n, size, open, f, (1 - ease((t - 3.4 - f.delay * .5) / 1.6)) * .9);
+  });
+  if (wrap <= 0) return;
+  for (const [x, y, dx, dy] of LEAVES) leaf(x, y, .1, dx, dy, .12, .62 * wrap, .075, .12);
+  // paper: a tall sheet behind and two flaps folded across the front
+  for (let i = 0; i < 230; i++) {
+    const a = i / 115 - 1, aa = Math.abs(a), fold = Math.sin(a * 13), rim = 1.86 - .42 * a * a + .035 * Math.sin(a * 31);
+    for (let j = 0; j < 170; j++) {
+      const b = j / 169 * wrap;
+      put(a * (.07 + 1.1 * Math.pow(b, .85)), BIND + b * rim, -.35 * b - .02 * fold, -a * .5 + fold * .35, .25, .75, .74, .70, .68, 0);
+    }
+    const tall = .1 + aa * 1.12;
+    for (let j = 0; j < 100; j++) {
+      const b = j / 99 * wrap, h = b * tall, w = .09 + .98 * Math.pow(h / 1.3, .8);
+      const hem = b > .965 * wrap ? 1.25 : 1;
+      put(a * w, BIND + h, .13 + h * .42 * (1 - aa * .75), a * .75 + fold * .22, .15, .75, .80 * hem, .70 * hem, .72 * hem, 0);
+    }
+  }
+  SPRIGS.forEach(([x, y], s) => {                       // small white filler flowers
+    const k = ease((t - 4.2 - s * .08) / 1);
+    for (let f = 0; f < 6; f++) {
+      const fx = x + Math.cos(f * 2.4 + s) * .1, fy = y + Math.sin(f * 2.4 + s) * .09, z = y > 1 ? -.1 : .3;
+      for (let p = 0; p < 60 && k > 0; p++) {
+        const a = p * 2.4, r = .042 * k * Math.sqrt(p / 60), c = p < 5;
+        put(fx + Math.cos(a) * r, fy + Math.sin(a) * r, z + (c ? .02 : .01) + f * .004, Math.cos(a) * .4, .5 + Math.sin(a) * .4, .7, c ? .95 : .92, c ? .75 : .9, c ? .3 : .88, 0);
+      }
+    }
+  });
+  const k = ease((t - 4) / .9), z0 = .3;               // ribbon bow
+  if (k > 0) for (const side of [-1, 1]) {
+    for (let i = 0; i < 90; i++) {
+      const u = i / 89, a = u * TAU;
+      for (let j = 0; j < 26; j++) {
+        const v = j / 25, r = v * k;
+        put(side * (.15 - .15 * Math.cos(a)) * r, BIND + .02 + (.115 * Math.sin(a) * (.5 - .5 * Math.cos(a)) * 1.5 + .05 * (1 - Math.cos(a)) / 2) * r, z0 + .05 * Math.sin(v * 3), side * .3 - Math.cos(v * 5) * .4, Math.sin(a) * .5 + .2, .7, .93, .42, .52, .3);
+      }
+      for (let j = 0; j < 14; j++) {
+        const v = j / 13 - .5, l = u * .56 * k;
+        if (u > .9 && Math.abs(v) < (u - .9) * 4) continue;
+        put(side * (.03 + l * .3 + Math.sin(u * 5) * .02) + v * .1, BIND - l, z0 - .02, v + Math.sin(u * 7) * .4, .2, .75, .86, .35, .46, .25);
+      }
+    }
+    for (let i = 0; i < 80; i++) { const a = i * 2.4, r = .055 * k * Math.sqrt(i / 80); put(Math.cos(a) * r, BIND + .02 + Math.sin(a) * r, z0 + .09, Math.cos(a) * .6, Math.sin(a) * .6, .7, .97, .47, .57, .3) }
+  }
+}
+
+/* ---------- weather ---------- */
+const drops = Array.from({ length: 150 }, () => ({ t: rnd() * 4.1, x: rnd(), g: .86 + rnd() * .1 }));
+function rain(t) {
+  for (const d of drops) {
+    const age = t - d.t; if (age < 0) continue;
+    const end = rows * d.g, y = age * rows * 1.7, c = d.x * cols;
+    for (let k = 0; k < 12; k++) if (y - k < end) dot(c, y - k, -5, .2 * (1 - k / 12), .34 * (1 - k / 12), .52 * (1 - k / 12));
+    const a = (y - end) / (rows * .45);
+    if (a > 0 && a < 1) for (const s of [-1, -.4, .4, 1]) dot(c + s * 5 * a, end - 9 * a * (1 - a) * (1.5 - Math.abs(s) * .5), -5, .28 * (1 - a), .4 * (1 - a), .55 * (1 - a));
+  }
+}
+const BOW = [[1, .25, .3], [1, .55, .2], [1, .9, .3], [.3, .85, .45], [.25, .55, 1], [.6, .35, .95]];
+function rainbow(k) {
+  const bx = ox / cw, R = S * 1.22;
+  for (let q = 0; q < rows; q++) for (let c = 0; c < cols; c++) {
+    const x = (c - bx) * cw, y = oy - S * .3 - q * ch, d = (Math.hypot(x, y) - R) / (S * .15);
+    if (d < 0 || d >= 1 || y < -S * .5) continue;
+    const col = BOW[5 - Math.floor(d * 6)], a = .4 * k * clamp((y / S + .5) * 1.4) * Math.sin(Math.PI * clamp(d * .9 + .05));
+    dot(c, q, -5, col[0] * a, col[1] * a, col[2] * a);
+  }
+}
+const falling = Array.from({ length: 20 }, () => ({ x: rnd(), p: rnd() * 9, s: 7 + rnd() * 5, c: KINDS[Math.floor(rnd() * 4)][0] }));
+function petals(t) {
+  for (const f of falling) {
+    const age = t - 6 - f.p; if (age < 0) continue;
+    const u = age / f.s % 1, c = f.x * cols + Math.sin(age * 1.4 + f.p) * 6, q = u * (rows + 8) - 4;
+    const fade = 1 - ease((t - LETTER_AT) / 1.5) * ease((q / rows - .3) / .1);   // keep the letter clear
+    const w = 1 + Math.abs(Math.sin(age * 2 + f.p)) * 2, tilt = Math.sin(age * 1.7);
+    for (let k = -w; k <= w; k++) dot(c + k, q + k * tilt * .5, -4, f.c[0] * .55 * fade, f.c[1] * .4 * fade, f.c[2] * .45 * fade);
+  }
+}
+function sparkles(t) {
+  if (t < 6.5) return;
+  for (let i = 0; i < 6; i++) {
+    const life = 1.5, p = (t + i * .25) / life, n = Math.floor(p), a = Math.sin(Math.PI * (p - n)), f = flowers[(n * 7 + i * 4) % N];
+    const c = (ox + (f.x * cl - f.y * sl) * S) / cw + (n * 5 + i * 3) % 9 - 4, q = (oy - (f.y + .08) * S) / ch;
+    for (let k = -4; k <= 4; k++) { const b = a * (1 - Math.abs(k) / 5) * .6; dot(c + k, q, 9, b, b, b * .85); if (k) dot(c, q + k * .7, 9, b, b, b * .85) }
+  }
+}
+
+/* ---------- one frame ---------- */
+function draw(t) {
+  zbuf.fill(-9); rgb.fill(0);
+  sun = ease((t - 8.2) / 1.2) * (1 - .45 * ease((t - 12.6) / 1.6));
+  const m = ease((t - LETTER_AT + .6) / 1.8);
+  const big = Math.min(W / 2.75, H / 3.7), small = Math.min(W / 2.75, H * .43 / 3.15);
+  S = mix(big, small, m); ox = W / 2 - S * .03; oy = mix(H * .5, H * .235, m) + S * .06;
+  const yaw = Math.sin(t * .55) * .2 * ease((t - 4) / 2), lean = -.09 * ease((t - 2.8) / 1.5);
+  cy = Math.cos(yaw); sy = Math.sin(yaw); cl = Math.cos(lean); sl = Math.sin(lean);
+  bouquet(t);
+  // soft shadow where one thing stands in front of another
+  for (let q = 2; q < rows - 2; q++) for (let c = 2; c < cols - 2; c++) {
+    const i = q * cols + c, z = zbuf[i]; if (z < -8) continue;
+    let s = 0;
+    for (const o of [-1, 1, -cols, -2, -2 * cols, -cols - 1]) { const d = zbuf[i + o] - z; if (d > .05) s += d > .16 ? 1 : .55 }
+    if (s) { const k = 1 - Math.min(.6, s * .15); rgb[i * 3] *= k; rgb[i * 3 + 1] *= k; rgb[i * 3 + 2] *= k }
+  }
+  const bow = ease((t - 8.6) / 1.2) * (1 - ease((t - 12.4) / 1.4));
+  if (bow > 0) rainbow(bow);
+  if (t < 7) rain(t);
+  petals(t); sparkles(t);
+  const o = frame.data;
+  for (let i = 0, n = cols * rows; i < n; i++) {        // the array clamps to 0..255 by itself
+    o[i * 4] = rgb[i * 3] * 325; o[i * 4 + 1] = rgb[i * 3 + 1] * 325; o[i * 4 + 2] = rgb[i * 3 + 2] * 325;
+  }
+  ctx.putImageData(frame, 0, 0);
+  gtx.drawImage(canvas, 0, 0, glow.width, glow.height);
+}
+
+/* ---------- playback ---------- */
+let t0 = 0, last = 0, playing = false, timers = [];
+function showLetter(now) {
+  letter.classList.add('on');
+  [...letter.children].forEach((e, i) => timers.push(setTimeout(() => e.classList.add('in'), now ? 0 : i * 2600)));
+}
+function tick(now) {
+  if (!playing) return;
+  requestAnimationFrame(tick);
+  if (now - last < 31) return;                          // about 30 frames a second, easy on the battery
+  last = now;
+  const t = (now - t0) / 1000;
+  draw(t);
+  if (t > LETTER_AT + .8 && !letter.classList.contains('on')) showLetter();
+}
+function play() {
+  timers.forEach(clearTimeout); timers = [];
+  letter.classList.remove('on'); letter.scrollTop = 0;
+  [...letter.children].forEach(e => e.classList.remove('in'));
+  start.classList.add('gone');
+  t0 = performance.now(); last = 0;
+  if (!playing) { playing = true; requestAnimationFrame(tick) }
+}
+
+resize();
+addEventListener('resize', resize);
+$('again').onclick = play;
+
+/* ---------- the date that opens the page: day and month ---------- */
+// the letter is encrypted; the date typed on the screen is the key
+const SEALED = ["Sj4l3xSylvVIhMwolI46Wg==","c5XKqLEfZ+tZCBgP","qZLtXiIhNggVsr0fzL1Dn71VlSze6040vDyL93MEK2J6z/Gf/K+wWILdbzRBGB8quvHUAGKjWFGRAD4zWS6w+bI/MP/z4CJmOHKeak6JlpT/l27LhkBeVImlZGL1oV3x155Yh6h5Ivu1ldM6QOL7qq5TH4FoBXBetiJKcW58UyVqK0Rfl2aDKkpkN/p5Yeuyy1m+bzG19ykB9tww1thDXryR69BRtrd9kD+3y/bXFtY5uQrOsEy/722V+XoOjo9xFxeJRrX5xox1AoNmcyCc2O94GrrG5LzP3bzDH4Z2c2ohbPFvV/WfHKJcKXP2UfzGsUxDEX67OoQA0iRmzDe/CWZPfqQ3jNXkReJt63zIj6glZG7bVII6DuVxUH0QuQnJoorg3CTXyJv7fKQmYN//A43mrlESYeSddxrd6mrrjND8uaxsw8uefSEJDGyOrlqeVoW8sHv7YD9iZ8Aq0Sn7P2eadDRoya7FQ+K/V3ESQVwCLb3N4HST2WO/0l4LSs3JgK4JbvrNJd+JMoCnFKVG6PkPstZBJImPeD/F45EsvTl9ye1/O00PWv/gatTcmsqIQy18n9IwDSnG+kmU1Yszsr3VxyMJmL5mvILH1cEY7xE104/t+D7NIMNArE4yeM7EOQnDkHO89DjmHRe06UlvGJKrXr4sGL6A+nQ2M0Qi09WjQ8t0F+8dyQvsckyeolTswXgR3zpjymm3xIwIn25Xc67OeVAPnbvb6FmTQKBAzBwd54DBjiEv6bxOpJK4llmy2+o6Dx/fzXoDBJAtDkqcRoP0vU+7c9SdyqA+dcLKm7k4r5qhaZ2fJjyFCUtnAXgvonBglpI6i2VBmziD+XpxjxRayclaAjkF4PfmHJPpxNcqjhFojZz0fsD6msdbW/41JEpSerYfFC7dYuD88X6mCB0sVSP0qt+ZqOlgcNZ2/ImP9NfG7O7ArE019LrRWHnzTnSZGJs4OfvcOOlnh+xuRV5tgV8QF8FdTjh5DdgI2fmYrx9LcgLdhy2SKO1zHbKuhUV16J527jkhW4nboZPgr9YOyfdRjoc3/7pjNPdPZtL6jWVXwN5dXz7dhCq1X29qnWbUSNNcjI3732j2Sk3BNvmrFiiH3gEhv1gLQvFWQ8D9jhL2sliOz2cBk8VCo+QAMruR6Jq+whsJdE11x43/GZx/hFdjBMF9gncEZyL9Oi1oT6iMq74libjElb4FTwflQMBus9whZZAt96ko4A1holRnAaKIsUR8YK2N+ybSn+bN3NacgZvmacTDgP1IQWICGpjPfyGCp3PKvME1+AIfLB2q9P4pYe9X5eYXYklErScJhLB9PU/586fNV4+JXY2LlGAfr2+U711i9Eg9lXMSfiE5jlPaG7qmbHjoesfHVTd6GqpBt9oPkaukxvYFgMAvwW3HZ0Wn/Hcrcko+uINLZkWrALGtHP6WzWL0NuFO6YfhWR0y6Pecq5ZGLKMY3k1q9F2Q5c2IhWcdgKuWRdUHNKabpuCXF1/3"];
+async function unseal(pass) {
+  const [salt, iv, data] = SEALED.map(b => Uint8Array.from(atob(b), c => c.charCodeAt(0)));
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data));
+}
+const code = $('code'), hint = $('hint');
+code.oninput = async () => {
+  code.value = code.value.replace(/\D/g, '').slice(0, 4);
+  if (code.value.length < 4) return;
+  code.disabled = true; hint.textContent = '...';
+  try {
+    letter.insertAdjacentHTML('afterbegin', await unseal(code.value));
+    code.blur(); play();
+  } catch (e) {
+    hint.textContent = 'não foi nesse dia. tenta de novo';
+    start.classList.add('no');
+    setTimeout(() => { start.classList.remove('no'); code.value = ''; code.disabled = false; code.focus() }, 600);
+  }
+};
+</script>
+</body>
+</html>
